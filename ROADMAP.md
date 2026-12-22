@@ -5,7 +5,7 @@ From catalog sync to a complete Printful backend.
 Each release closes one coherent Printful capability and leaves the plugin in a
 working state. The testing strategy tightens as the API surface grows.
 
-Twenty-five releases on npm so far, `0.1.0` through `0.12.0`. Six of them —
+Twenty-six releases on npm so far, `0.1.0` through `0.13.0`. Six of them —
 `0.5.1`, `0.5.2`, `0.5.3`, `0.9.3`, `0.9.4` and `0.9.5` — exist because a
 defect was found in shipped code, and `0.10.0` is a release of fixes from a
 full review; what they fixed is recorded in `CHANGELOG.md` rather than quietly
@@ -16,7 +16,7 @@ so `0.11.3` is the first release carrying its changes.
 
 |                   |                                                                      |
 | ----------------- | -------------------------------------------------------------------- |
-| Published version | `0.12.0`                                                             |
+| Published version | `0.13.0`                                                             |
 | Tests             | unit (`npm test`) + integration (`test:integration`, needs Postgres) |
 | Printful API used | store products, catalog, orders, shipping rates, webhooks, reports   |
 | Peer range        | `@medusajs/*` `^2.18.0` (tested against 2.22.7)                      |
@@ -391,6 +391,19 @@ Ships the changes tagged as `0.11.2`, which never reached npm.
   and settled ones are deleted after 30 days
 - **Medusa 2.22.7** for development and CI, clearing every critical and high
   `npm audit` advisory
+
+---
+
+## 0.13.0 — A fixed webhook address `shipped`
+
+- **`webhookBaseUrl` fixes where the webhook is registered.** The registered
+  URL carries the secret, and any admin could point it at another host. Stores
+  running Medusa's RBAC module also require `store:update`
+- **Order metadata planted by a customer is deleted**, on creation, on claim
+  recovery and when a webhook writes first
+- **Live shipping quotes are cached at last**, so a Printful outage falls back
+  to the last real price before the flat rate
+- **Node 26** builds releases; CI runs on 26 and 22
 
 ---
 

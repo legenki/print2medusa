@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
-Set the new `webhookBaseUrl` option after upgrading, unless your store runs
-Medusa's RBAC module and you rely on its permissions.
+Two security fixes and one for live shipping rates. **Set the new
+`webhookBaseUrl` option after upgrading**: without it, and without Medusa's
+RBAC module, any admin can still point the Printful webhook at another host.
+No migrations.
 
 ### Security
 
@@ -44,6 +46,12 @@ Medusa's RBAC module and you rely on its permissions.
 - Releases are built with Node 26, the current LTS, instead of Node 22. CI runs
   on both. `engines.node` is unchanged, so stores can stay on the Node version
   their Medusa supports.
+
+Verified: typecheck (source and tests), 627 unit tests, 47 integration tests
+against a freshly created Postgres database, lint (0 errors, 13 warnings from
+pre-existing rules), format and the build all pass on Node 26 and 22. The
+permission check and the rate cache were also exercised on the built plugin
+with Medusa 2.21.1, 2.22.7 and 2.25.1.
 
 ## 0.12.0
 
