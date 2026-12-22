@@ -1,3 +1,6 @@
+import type { ICachingModuleService } from "@medusajs/framework/types"
+import { createRequire } from "module"
+import path from "path"
 import { describe, expect, it, vi } from "vitest"
 import PrintfulFulfillmentProviderService from "../src/providers/printful-fulfillment/service"
 import type { ShippingInfo } from "../src/utils/types"
@@ -22,18 +25,52 @@ function makeQuery() {
   }
 }
 
+/**
+ * Medusa's Caching Module takes one object per call. Typed against its real
+ * interface: a stub shaped to match the provider instead is how a provider
+ * calling it the wrong way passed every test here.
+ */
+type CachingModule = Pick<ICachingModuleService, "get" | "set">
+
 function makeCache() {
   const store = new Map<string, unknown>()
   return {
-    get: vi.fn(async (k: string) => (store.get(k) ?? null) as never),
-    // `ttl` is declared even though the stub ignores it: the TTL a caller
-    // passes is behaviour worth asserting, and an untyped 2-arg mock makes
-    // `set.mock.calls[0][2]` a type error.
-    set: vi.fn(async (k: string, v: unknown, _ttl?: number) => {
-      store.set(k, v)
+    get: vi.fn<CachingModule["get"]>(async ({ key }) =>
+      key ? (store.get(key) ?? null) : null
+    ),
+    set: vi.fn<CachingModule["set"]>(async ({ key, data }) => {
+      store.set(key, data)
     }),
     _store: store,
-  }
+  } satisfies CachingModule & { _store: Map<string, unknown> }
+}
+
+/** The Caching Module Medusa ships, over its own in-memory provider. */
+function makeRealCachingModule() {
+  const require_ = createRequire(import.meta.url)
+  const load = (file: string) =>
+    require_(
+      path.join(path.dirname(require_.resolve("@medusajs/caching")), file)
+    )
+  const { MemoryCachingProvider } = load("providers/memory-cache.js")
+  const provider = new MemoryCachingProvider({
+    logger: makeLogger(),
+    hasher: (value: string) => value,
+  })
+  const caching = new (load("services/cache-module.js").default)(
+    {
+      cacheProviderService: { retrieveProvider: () => provider },
+      [load("types/index.js").CachingDefaultProvider]: "memory",
+      strategy: class {
+        async computeTags() {
+          return []
+        }
+      },
+      logger: makeLogger(),
+    },
+    { options: {} }
+  )
+  return { caching, shutdown: () => provider.shutdown() }
 }
 
 const CONTEXT = {
@@ -231,6 +268,64 @@ describe("calculatePrice", () => {
     )
 
     expect(getShippingRates).toHaveBeenCalledTimes(1)
+  })
+
+  it("serves repeat and emergency quotes from Medusa's real Caching Module", async () => {
+    const { caching, shutdown } = makeRealCachingModule()
+    const getShippingRates = vi.fn().mockResolvedValue(RATES)
+    const { service } = makeProvider({
+      getShippingRates,
+      query: makeQuery(),
+      cache: caching,
+    })
+    const price = async () =>
+      (
+        await service.calculatePrice(
+          { id: "STANDARD" } as never,
+          {} as never,
+          CONTEXT
+        )
+      ).calculated_amount
+
+    try {
+      expect([await price(), await price()]).toEqual([4.99, 4.99])
+      expect(getShippingRates).toHaveBeenCalledTimes(1)
+
+      // An hour on the quote is no longer fresh, and Printful is down: the
+      // last real price is still better than the flat rate of 7.
+      getShippingRates.mockRejectedValue(new Error("ETIMEDOUT"))
+      const now = Date.now()
+      const clock = vi.spyOn(Date, "now").mockReturnValue(now + 3_600_000)
+      try {
+        expect(await price()).toBe(4.99)
+      } finally {
+        clock.mockRestore()
+      }
+    } finally {
+      await shutdown()
+    }
+  })
+
+  it("says so when the cache refuses a call, and still quotes", async () => {
+    const { service, logger } = makeProvider({
+      getShippingRates: vi.fn().mockResolvedValue(RATES),
+      query: makeQuery(),
+      cache: {
+        get: vi.fn().mockRejectedValue(new Error("read refused")),
+        set: vi.fn().mockRejectedValue(new Error("write refused")),
+      },
+    })
+
+    const result = await service.calculatePrice(
+      { id: "STANDARD" } as never,
+      {} as never,
+      CONTEXT
+    )
+
+    expect(result.calculated_amount).toBe(4.99)
+    const logged = logger.warn.mock.calls.map((c) => String(c[0])).join("\n")
+    expect(logged).toContain("read refused")
+    expect(logged).toContain("write refused")
   })
 
   it("works without a cache module", async () => {
@@ -450,7 +545,7 @@ describe("calculatePrice", () => {
 
     // The entry must outlive its freshness window, or the stale tier cannot
     // exist — this is the trap the design doc calls out explicitly.
-    expect(cache.set.mock.calls[0][2]).toBe(86400)
+    expect(cache.set.mock.calls[0][0].ttl).toBe(86400)
   })
 
   it("raises a stale window configured below the freshness window", async () => {
@@ -478,7 +573,7 @@ describe("calculatePrice", () => {
 
     // Retention cannot be shorter than freshness, or an entry expires while
     // still considered fresh and the stale tier never gets a chance.
-    expect(cache.set.mock.calls[0][2]).toBe(900)
+    expect(cache.set.mock.calls[0][0].ttl).toBe(900)
     expect(logger.warn).toHaveBeenCalled()
   })
 

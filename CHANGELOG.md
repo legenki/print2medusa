@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+Set the new `webhookBaseUrl` option after upgrading, unless your store runs
+Medusa's RBAC module and you rely on its permissions.
+
+### Security
+
+- **Any admin could point the Printful webhook at another host.**
+  `POST /admin/printful/webhook` registered whatever `base_url` it was given,
+  and the registered URL contains the webhook secret, so the host named there
+  received the secret and every later delivery. Two changes:
+  - The new `webhookBaseUrl` plugin option fixes the address. When set, the
+    webhook is only ever registered there, whatever the request names. Medusa
+    refuses to start if the address is not usable.
+  - In a store running Medusa's RBAC module, the route now requires
+    `store:update`; it used to check only that an admin was logged in. A store
+    without that module has no permissions to check, so there the option is
+    the protection.
+- **Order metadata planted by a customer was not removed.** Medusa copies cart
+  metadata, which a customer can write, onto the order. The plugin meant to
+  drop any `printful_*` key it found there before its first write, but it did
+  so by leaving the key out of the update, and Medusa merges updates: a key
+  left out keeps its value. A planted parcel list or tracking link could
+  therefore show on the admin's order page as Printful's. Such keys are now
+  deleted explicitly, when the order is created and also in the two cases that
+  never tried: an order recovered from an unresolved claim, and an order a
+  webhook reaches first. Orders already recorded are not cleaned up; the next
+  Printful webhook for one replaces its status and parcel list.
+
+### Fixed
+
+- **Live shipping quotes were never cached.** The provider called Medusa's
+  Caching Module with positional arguments, which it rejects, and the error was
+  swallowed. Every quote was a Printful call, and during a Printful outage
+  checkout fell back to the flat rate instead of the last real price. A cache
+  that fails is now logged as a warning.
+- An order recovered from an unresolved claim now gets its Printful id, status
+  and costs at once, so the order page shows it without waiting for a webhook.
+
 ## 0.12.0
 
 Two fixes worth upgrading for: a paid order that failed to reach Printful is

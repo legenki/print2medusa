@@ -182,3 +182,27 @@ describe("webhookSecret validation", () => {
     expect(() => construct(undefined)).not.toThrow()
   })
 })
+
+describe("webhookBaseUrl validation", () => {
+  const construct = (webhookBaseUrl?: string) =>
+    new PrintfulModuleServiceClass(
+      {} as never,
+      {
+        apiToken: "t",
+        ...(webhookBaseUrl === undefined ? {} : { webhookBaseUrl }),
+      } as never
+    )
+
+  it("refuses an address the webhook could not be registered at", () => {
+    // Found at boot, not when an admin next presses Register.
+    expect(() => construct("http://shop.example")).toThrow(
+      /webhookBaseUrl must use https/
+    )
+    expect(() => construct("")).toThrow(/webhookBaseUrl is required/)
+  })
+
+  it("accepts a usable address, or none", () => {
+    expect(() => construct("https://api.shop.example")).not.toThrow()
+    expect(() => construct(undefined)).not.toThrow()
+  })
+})

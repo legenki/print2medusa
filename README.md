@@ -141,6 +141,7 @@ Set the secret as a plugin option, then register the endpoint with Printful:
 options: {
   apiToken: process.env.PRINTFUL_API_TOKEN,
   webhookSecret: process.env.PRINTFUL_WEBHOOK_SECRET, // long, random
+  webhookBaseUrl: "https://your-store.com", // public address of this Medusa server
 }
 ```
 
@@ -160,6 +161,18 @@ curl -X POST https://your-store.com/admin/printful/webhook \
 without a query string, fragment or credentials. `http://` is accepted only for
 `localhost`, because the secret would otherwise cross the network in
 cleartext.
+
+**Set `webhookBaseUrl`.** The registered URL contains the secret, so whoever
+chooses its host receives the secret and every later delivery. With the option
+set, the webhook is only ever registered at that address: `base_url` can be
+left out, and any other value is ignored. The rules above apply to it too, and
+Medusa refuses to start if it breaks one. Without the option, the address comes
+from the request, and the admin widget sends the address the admin is open at.
+
+**Changing the registration needs the `store:update` permission** in a store
+running Medusa's RBAC module; other admins get `403`. Without that module every
+admin is equal to Medusa, so any of them can change it, and `webhookBaseUrl` is
+what keeps the address fixed.
 
 The payload is treated as a **trigger, not a source of truth**: the endpoint
 stores the event, answers `200`, and the workflow re-reads
@@ -298,6 +311,12 @@ Checkout still completes. Prices fall back in this order:
 A day-old real quote beats a constant someone typed once, which is why the stale
 tier outranks the flat rate. One Printful call serves every shipping option on a
 cart — the whole response is cached, and each option is picked from it locally.
+
+The first two tiers need Medusa's
+[Caching Module](https://docs.medusajs.com/resources/infrastructure-modules/caching).
+Medusa 2.24 and later registers it by default; on earlier versions, add it to
+`medusa-config.ts`. Without it every quote is a Printful call, and an outage
+goes straight to the flat rate.
 
 ### Limits worth knowing
 
@@ -637,6 +656,7 @@ only the options given there.
 | `markupPercent`          | Markup on retail prices during sync                                                |
 | `defaultCurrency`        | Fallback currency code                                                             |
 | `webhookSecret`          | Shared secret for the Printful webhook path (see [Webhooks](#webhooks))            |
+| `webhookBaseUrl`         | The only address the webhook may be registered at (see [Webhooks](#webhooks))      |
 | `syncStaleMinutes`       | Minutes before a running sync is presumed dead and reclaimed (default 60)          |
 | `onDiscontinued`         | `"flag"` (default) marks discontinued products, `"ignore"` omits the marker        |
 | `onRemovedFromPrintful`  | `"unpublish"` (default) drafts products gone from Printful, `"ignore"` leaves them |

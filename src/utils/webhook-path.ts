@@ -65,20 +65,24 @@ export type WebhookUrlResult =
  * carrying "/" or "+" would otherwise split the path or change on decoding,
  * and every delivery would 404. Express decodes `req.params.token` back to
  * the configured value before the comparison.
+ *
+ * `name` is what a refusal calls the address: the request field by default,
+ * or the plugin option when that is where it came from.
  */
 export function webhookUrlFor(
   baseUrl: unknown,
-  secret: string
+  secret: string,
+  name = "base_url"
 ): WebhookUrlResult {
   if (typeof baseUrl !== "string" || !baseUrl.trim()) {
-    return { ok: false, reason: "base_url is required" }
+    return { ok: false, reason: `${name} is required` }
   }
 
   let parsed: URL
   try {
     parsed = new URL(baseUrl.trim())
   } catch {
-    return { ok: false, reason: "base_url is not a valid URL" }
+    return { ok: false, reason: `${name} is not a valid URL` }
   }
 
   const secure =
@@ -87,17 +91,16 @@ export function webhookUrlFor(
   if (!secure) {
     return {
       ok: false,
-      reason:
-        "base_url must use https:// (http:// is accepted only for localhost)",
+      reason: `${name} must use https:// (http:// is accepted only for localhost)`,
     }
   }
   if (parsed.username || parsed.password) {
-    return { ok: false, reason: "base_url must not contain credentials" }
+    return { ok: false, reason: `${name} must not contain credentials` }
   }
   if (parsed.search || parsed.hash) {
     return {
       ok: false,
-      reason: "base_url must not contain a query string or fragment",
+      reason: `${name} must not contain a query string or fragment`,
     }
   }
 

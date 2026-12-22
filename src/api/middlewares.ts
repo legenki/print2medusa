@@ -1,4 +1,5 @@
 import { defineMiddlewares } from "@medusajs/framework/http"
+import { permissionGuard } from "../utils/permission-guard"
 import {
   redactWebhookPath,
   WEBHOOK_BODY_SIZE_LIMIT,
@@ -6,6 +7,16 @@ import {
 
 export default defineMiddlewares({
   routes: [
+    {
+      /**
+       * Registering decides where Printful sends every delivery, and the URL
+       * it is given contains the webhook secret. That is a store setting, so
+       * it takes the permission to change store settings.
+       */
+      matcher: "/admin/printful/webhook",
+      methods: ["POST"],
+      ...permissionGuard({ resource: "store", operation: "update" }),
+    },
     {
       matcher: "/hooks/printful/*",
       /**

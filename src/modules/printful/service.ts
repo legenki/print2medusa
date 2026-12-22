@@ -1,4 +1,4 @@
-import { MedusaService } from "@medusajs/framework/utils"
+import { MedusaError, MedusaService } from "@medusajs/framework/utils"
 import { createHash } from "crypto"
 import { PrintfulClient } from "../../utils/printful-client"
 import type { PrintfulPluginOptions } from "../../utils/types"
@@ -6,6 +6,7 @@ import {
   webhookEnvelope,
   type PrintfulWebhookPayload,
 } from "../../utils/webhook-events"
+import { webhookUrlFor } from "../../utils/webhook-path"
 import PrintfulOrderLink from "./models/printful-order-link"
 import PrintfulProductLink from "./models/printful-product-link"
 import PrintfulSyncLog from "./models/printful-sync-log"
@@ -171,6 +172,23 @@ class PrintfulModuleService extends MedusaService({
       throw new Error(
         `Printful webhookSecret must be at least ${MIN_WEBHOOK_SECRET_LENGTH} characters (got ${secret.length}).`
       )
+    }
+
+    // Same reasoning: a mistyped address would otherwise surface only when an
+    // admin next registers the webhook. Only the address is being checked, so
+    // the secret passed here is a stand-in.
+    if (this.options_.webhookBaseUrl !== undefined) {
+      const address = webhookUrlFor(
+        this.options_.webhookBaseUrl,
+        "secret",
+        "webhookBaseUrl"
+      )
+      if (!address.ok) {
+        throw new MedusaError(
+          MedusaError.Types.INVALID_ARGUMENT,
+          `Printful ${address.reason}.`
+        )
+      }
     }
   }
 

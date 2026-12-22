@@ -14,20 +14,30 @@
 export const PRINTFUL_METADATA_PREFIX = "printful_"
 
 /**
- * Metadata with every plugin-owned key removed.
+ * The metadata update that records `next` on an order.
  *
- * Applied before the plugin's first write to an order: at that moment any
- * `printful_*` key present came from the customer's cart, and merging over it
- * would leave whatever the plugin does not overwrite in place.
+ * Unless the order already carries this Printful order's id, this is the
+ * plugin's first write for it, and every `printful_*` key present came from
+ * the customer's cart. Those are removed, or whatever `next` does not happen
+ * to overwrite would stay. The id cannot be planted in advance: Printful
+ * assigns it when the order is created.
+ *
+ * This is an update, not the resulting metadata. Medusa merges it into what is
+ * stored: a key left out keeps its old value, and an empty string deletes it
+ * (`mergeMetadata` in @medusajs/utils). Keys that are not ours are left out.
  */
-export function withoutPrintfulKeys(
-  metadata: Record<string, unknown> | null | undefined
+export function printfulMetadataPatch(
+  current: Record<string, unknown> | null | undefined,
+  printfulOrderId: string,
+  next: Record<string, unknown>
 ): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(metadata ?? {}).filter(
-      ([key]) => !key.startsWith(PRINTFUL_METADATA_PREFIX)
-    )
-  )
+  if (printfulOrderIdFrom(current) === printfulOrderId) {
+    return next
+  }
+  const removed = Object.keys(current ?? {})
+    .filter((key) => key.startsWith(PRINTFUL_METADATA_PREFIX))
+    .map((key) => [key, ""])
+  return { ...Object.fromEntries(removed), ...next }
 }
 
 /**

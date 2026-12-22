@@ -4,6 +4,7 @@ import {
   ContainerRegistrationKeys,
   createMedusaContainer,
   createPgConnection,
+  mergeMetadata,
   Module,
   Modules,
   ModulesSdkUtils,
@@ -848,6 +849,199 @@ describe("a failed create is recorded for the order sweep", () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ status: "failed", attempts: 3 })
     expect(rows[0].error_message).toMatch(/Order module used unexpectedly/)
+  })
+})
+
+describe("printful_* metadata a customer planted on the cart", () => {
+  /**
+   * Medusa copies cart metadata onto the order, and the Store API lets a
+   * customer write it. Each path that writes the plugin's metadata first has
+   * to remove what was there, or the admin's order page shows the customer's
+   * parcel and tracking link as Printful's.
+   *
+   * The Order module stub stores through Medusa's own `mergeMetadata`, which
+   * is what its real service does on update: a key left out of the update
+   * keeps its old value.
+   */
+  const PLANTED = {
+    gift_note: "hi",
+    printful_status: "fulfilled",
+    printful_cost_total: 1,
+    printful_shipments: [{ tracking_url: "https://attacker.example/track" }],
+  }
+
+  function makeOrder(id: string) {
+    const order = {
+      id,
+      status: "pending",
+      email: "buyer@example.com",
+      metadata: { ...PLANTED } as Record<string, unknown>,
+      items: [
+        { id: "item_1", variant_id: "variant_1", title: "Tee", quantity: 1 },
+      ],
+      shipping_address: {
+        first_name: "A",
+        address_1: "19749 Dearborn St",
+        city: "Chatsworth",
+        province: "ca",
+        postal_code: "91311",
+        country_code: "us",
+      },
+      shipping_methods: [],
+    }
+    const container = makeWorkflowContainer({
+      [Modules.ORDER]: {
+        retrieveOrder: async () => order,
+        updateOrders: async (
+          _id: string,
+          data: { metadata: Record<string, unknown> }
+        ) => {
+          order.metadata = mergeMetadata(order.metadata, data.metadata)
+        },
+      },
+      [ContainerRegistrationKeys.QUERY]: {
+        graph: async ({ entity }: { entity: string }) => ({
+          data:
+            entity === "order"
+              ? [{ ...order, items: [], fulfillments: [] }]
+              : [
+                  {
+                    id: "variant_1",
+                    metadata: { printful_sync_variant_id: "900" },
+                  },
+                ],
+        }),
+      },
+    })
+    return { order, container }
+  }
+
+  /** Printful answering every request with this order. */
+  function printfulReturns(order: Record<string, unknown>) {
+    const methods: string[] = []
+    ;(printful as unknown as { client_: PrintfulClient | null }).client_ =
+      new PrintfulClient({
+        apiToken: "test-token",
+        storeId: "test-store",
+        fetchImpl: (async (_url: string | URL, init?: RequestInit) => {
+          methods.push(init?.method ?? "GET")
+          return new Response(JSON.stringify({ code: 200, result: order }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+        }) as unknown as typeof fetch,
+      })
+    return methods
+  }
+
+  afterEach(() => {
+    ;(printful as unknown as { client_: PrintfulClient | null }).client_ = null
+  })
+
+  it("is removed when the order is created", async () => {
+    const { order, container } = makeOrder("order_planted_1")
+    const methods = printfulReturns({ id: 4241, status: "draft" })
+
+    const { result } = await createPrintfulOrderWorkflow(container).run({
+      input: { order_id: order.id },
+    })
+
+    expect(result).toMatchObject({ skipped: false, printful_order_id: "4241" })
+    expect(methods).toEqual(["POST"])
+    expect(order.metadata).toEqual({
+      gift_note: "hi",
+      printful_order_id: "4241",
+      printful_status: "draft",
+    })
+  })
+
+  it("is removed when an unresolved claim turns out to have an order", async () => {
+    const { order, container } = makeOrder("order_planted_2")
+    await printful.createPrintfulOrderLinks({
+      medusa_order_id: order.id,
+      printful_order_id: PENDING_PRINTFUL_ORDER_ID,
+      external_id: order.id,
+      status: "failed",
+      last_attempt_at: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      attempts: 1,
+    })
+    const methods = printfulReturns({ id: 4242, status: "pending" })
+
+    const { result } = await createPrintfulOrderWorkflow(container).run({
+      input: { order_id: order.id },
+    })
+
+    expect(result).toMatchObject({ skipped: false, printful_order_id: "4242" })
+    // Looked up, never created a second time.
+    expect(methods).toEqual(["GET"])
+    expect(order.metadata).toEqual({
+      gift_note: "hi",
+      printful_order_id: "4242",
+      printful_status: "pending",
+    })
+  })
+
+  it("is removed when a webhook writes to the order first", async () => {
+    const { order, container } = makeOrder("order_planted_3")
+    await printful.createPrintfulOrderLinks({
+      medusa_order_id: order.id,
+      printful_order_id: "4243",
+      external_id: order.id,
+      status: "pending",
+    })
+    printfulReturns({ id: 4243, status: "pending", items: [], shipments: [] })
+    const res = await postWebhook(
+      WEBHOOK_SECRET,
+      shippedPayload({ orderId: 4243, shipmentId: 9 })
+    )
+    const event = (await printful.findWebhookEvent(
+      (res.body as { event_id: string }).event_id
+    )) as { id: string }
+
+    const { result } = await applyOrderStatusWorkflow(container).run({
+      input: { event_row_id: event.id },
+    })
+
+    expect(result).toMatchObject({ status: "processed" })
+    expect(order.metadata).toMatchObject({
+      gift_note: "hi",
+      printful_order_id: "4243",
+      printful_status: "pending",
+    })
+    expect(order.metadata).not.toHaveProperty("printful_cost_total")
+    expect(JSON.stringify(order.metadata)).not.toContain("attacker.example")
+  })
+
+  it("does not fail an order that Printful already has", async () => {
+    const { order, container } = makeOrder("order_planted_4")
+    await printful.createPrintfulOrderLinks({
+      medusa_order_id: order.id,
+      printful_order_id: PENDING_PRINTFUL_ORDER_ID,
+      external_id: order.id,
+      status: "failed",
+      last_attempt_at: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      attempts: 1,
+    })
+    printfulReturns({ id: 4244, status: "pending" })
+    container.register(
+      Modules.ORDER,
+      asValue({
+        retrieveOrder: async () => {
+          throw new Error("order database down")
+        },
+      } as never)
+    )
+
+    const { result } = await createPrintfulOrderWorkflow(container).run({
+      input: { order_id: order.id },
+    })
+
+    expect(result).toMatchObject({ skipped: false, printful_order_id: "4244" })
+    expect(await printful.findOrderLink(order.id)).toMatchObject({
+      printful_order_id: "4244",
+      status: "pending",
+    })
+    expect(loggedErrors.join("\n")).toContain("order database down")
   })
 })
 

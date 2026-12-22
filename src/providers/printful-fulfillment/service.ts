@@ -12,6 +12,7 @@ import type {
   FulfillmentDTO,
   FulfillmentItemDTO,
   FulfillmentOrderDTO,
+  ICachingModuleService,
 } from "@medusajs/framework/types"
 import { PrintfulClient } from "../../utils/printful-client"
 import { resolveStateCode } from "../../utils/mappers"
@@ -47,10 +48,11 @@ type QueryLike = {
   }) => Promise<{ data: unknown }>
 }
 
-type CacheLike = {
-  get: <T>(key: string) => Promise<T | null>
-  set: (key: string, value: unknown, ttl?: number) => Promise<void>
-}
+/**
+ * Medusa's own interface, not a hand-written one: it takes a single object per
+ * call, and a positional call is rejected at runtime.
+ */
+type CacheLike = Pick<ICachingModuleService, "get" | "set">
 
 type InjectedDependencies = {
   logger: {
@@ -523,7 +525,7 @@ class PrintfulFulfillmentProviderService extends AbstractFulfillmentProviderServ
       return null
     }
     try {
-      const value = await this.cache_.get<CachedQuote>(key)
+      const value = (await this.cache_.get({ key })) as CachedQuote | null
       // Treat a malformed entry as a miss. Schema drift from an older version
       // or a partial write would otherwise throw inside the fresh-path check,
       // blocking the live API for the whole stale window while Printful is up.
@@ -536,8 +538,11 @@ class PrintfulFulfillmentProviderService extends AbstractFulfillmentProviderServ
         return null
       }
       return value
-    } catch {
-      // A cache failure must not fail the quote.
+    } catch (err) {
+      // A cache failure must not fail the quote, but it must be visible: with
+      // no cache every quote is a Printful call and an outage has no last
+      // price to fall back on.
+      this.warnCache("read", err)
       return null
     }
   }
@@ -553,10 +558,18 @@ class PrintfulFulfillmentProviderService extends AbstractFulfillmentProviderServ
     try {
       // TTL is the STALE window, not the freshness window: an aged entry must
       // survive so it can serve as a fallback.
-      await this.cache_.set(key, value, ttlSeconds)
-    } catch {
-      // Non-fatal.
+      await this.cache_.set({ key, data: value, ttl: ttlSeconds })
+    } catch (err) {
+      this.warnCache("write", err)
     }
+  }
+
+  private warnCache(action: "read" | "write", err: unknown): void {
+    this.logger_.warn(
+      `Printful shipping rates: cache ${action} failed: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    )
   }
 
   private staleOrFlat(

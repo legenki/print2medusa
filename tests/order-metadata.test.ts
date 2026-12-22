@@ -1,26 +1,46 @@
+import { mergeMetadata } from "@medusajs/framework/utils"
 import { describe, expect, it } from "vitest"
 import {
+  printfulMetadataPatch,
   printfulOrderIdFrom,
   safeTrackingUrl,
-  withoutPrintfulKeys,
 } from "../src/utils/order-metadata"
 import { isFullyCaptured } from "../src/utils/payment-status"
 
-describe("withoutPrintfulKeys", () => {
-  it("drops every plugin-owned key a cart could have planted", () => {
-    // Medusa copies cart.metadata onto the order at checkout.
+describe("printfulMetadataPatch", () => {
+  // Medusa copies cart.metadata onto the order at checkout.
+  const planted = {
+    gift_note: "hi",
+    printful_order_id: "1",
+    printful_status: "fulfilled",
+    printful_shipments: [{ tracking_url: "https://attacker.example/track" }],
+  }
+  const next = { printful_order_id: "4242", printful_status: "pending" }
+
+  it("removes every plugin-owned key a cart could have planted", () => {
+    // Medusa's own merge decides what is left: a key that is merely absent
+    // from an update keeps its old value.
     expect(
-      withoutPrintfulKeys({
-        gift_note: "hi",
-        printful_order_id: "1",
-        printful_status: "fulfilled",
-        printful_shipments: [{ tracking_url: "javascript:alert(1)" }],
-      })
-    ).toEqual({ gift_note: "hi" })
+      mergeMetadata(planted, printfulMetadataPatch(planted, "4242", next))
+    ).toEqual({
+      gift_note: "hi",
+      printful_order_id: "4242",
+      printful_status: "pending",
+    })
+  })
+
+  it("keeps what the plugin itself wrote for this Printful order", () => {
+    const ours = {
+      printful_order_id: "4242",
+      printful_shipments: [{ id: "7" }],
+    }
+    expect(
+      mergeMetadata(ours, printfulMetadataPatch(ours, "4242", next))
+    ).toEqual({ ...next, printful_shipments: [{ id: "7" }] })
   })
 
   it("accepts missing metadata", () => {
-    expect(withoutPrintfulKeys(null)).toEqual({})
+    expect(printfulMetadataPatch(null, "4242", next)).toEqual(next)
   })
 })
 

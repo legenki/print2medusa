@@ -9,7 +9,11 @@ import {
   MedusaError,
   Modules,
 } from "@medusajs/framework/utils"
-import type { MedusaContainer } from "@medusajs/framework/types"
+import type {
+  IOrderModuleService,
+  Logger,
+  MedusaContainer,
+} from "@medusajs/framework/types"
 import { PRINTFUL_MODULE } from "../modules/printful"
 import type PrintfulModuleService from "../modules/printful/service"
 import { PENDING_PRINTFUL_ORDER_ID } from "../modules/printful/service"
@@ -30,10 +34,7 @@ import { resolveStateCode } from "../utils/mappers"
 import { planCreatedOrderMetadata } from "../utils/costs"
 import { shippingOverrideFor } from "../utils/shipping-rates"
 import { expandOrderLines, withVariantMetadata } from "../utils/bundle"
-import {
-  printfulOrderIdFrom,
-  withoutPrintfulKeys,
-} from "../utils/order-metadata"
+import { printfulMetadataPatch } from "../utils/order-metadata"
 
 export type CreatePrintfulOrderInput = {
   order_id: string
@@ -173,6 +174,62 @@ const createPrintfulOrderStep = createStep(
 )
 
 /**
+ * Record a Printful order's id, status and costs on the Medusa order.
+ *
+ * Printful returns the real costs with the order, so no separate estimate call
+ * is needed. The identity keys ride along unconditionally — the admin widget
+ * gates on `printful_order_id`, so a costless order that wrote only costs
+ * would stay invisible until the first webhook.
+ *
+ * Best-effort: the order exists in Printful either way, and losing the margin
+ * figure must never fail the workflow and roll back a real order. Both the
+ * Printful order and the link row exist by this point, so failing the step
+ * would trigger compensation and release the link for an order Printful is
+ * already fulfilling.
+ */
+async function storeOrderMetadata({
+  printful,
+  orderModule,
+  logger,
+  medusaOrderId,
+  pfOrder,
+}: {
+  printful: PrintfulModuleService
+  orderModule: IOrderModuleService
+  logger: Logger
+  medusaOrderId: string
+  pfOrder: PrintfulOrder
+}): Promise<void> {
+  const printfulOrderId = String(pfOrder.id)
+  try {
+    // Under the same advisory lock the webhook path takes. Both do a
+    // read-modify-write of `metadata`, and the link is already resolvable —
+    // so a webhook arriving in that window could re-read the order, write a
+    // newer `printful_status`, and have this write clobber it back to the
+    // status captured earlier. Serializing the two makes the last writer win
+    // on a value it actually read.
+    await printful.withOrderLock(printfulOrderId, async () => {
+      const order = await orderModule.retrieveOrder(medusaOrderId, {
+        select: ["id", "metadata"],
+      })
+      await orderModule.updateOrders(medusaOrderId, {
+        metadata: printfulMetadataPatch(
+          order.metadata,
+          printfulOrderId,
+          planCreatedOrderMetadata(pfOrder)
+        ),
+      })
+    })
+  } catch (err) {
+    logger.error(
+      `Printful order ${printfulOrderId}: could not store order metadata: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    )
+  }
+}
+
+/**
  * One attempt to give an order to Printful. The step around it records a
  * failure for the order sweep; everything here may simply throw.
  */
@@ -236,6 +293,14 @@ async function attemptCreate(
     })
 
     if (recovered.status === "found") {
+      // The attempt that created this order never got as far as writing to it.
+      await storeOrderMetadata({
+        printful,
+        orderModule,
+        logger,
+        medusaOrderId: input.order_id,
+        pfOrder: recovered.order,
+      })
       return new StepResponse<CreateResult>({
         skipped: false,
         printful_order_id: String(recovered.order.id),
@@ -477,49 +542,13 @@ async function attemptCreate(
     status: pfOrder.status || "created",
   })
 
-  // Printful returns the real costs with the created order, so no separate
-  // estimate call is needed. The identity keys ride along unconditionally —
-  // the admin widget gates on `printful_order_id`, so a costless order that
-  // wrote only costs would stay invisible until the first webhook.
-  //
-  // Written best-effort: the order exists in Printful either way, and losing
-  // the margin figure must never fail the workflow and roll back a real
-  // order. Both the Printful order and the link row exist by this point, so
-  // failing the step would trigger compensation and release the link for an
-  // order Printful is already fulfilling.
-  const orderMetadata = planCreatedOrderMetadata(pfOrder)
-  try {
-    // Under the same advisory lock the webhook path takes. Both do a
-    // read-modify-write of `metadata`, and the link became resolvable a few
-    // lines above — so a webhook arriving in that window could re-read the
-    // order, write a newer `printful_status`, and have this write clobber it
-    // back to the status captured at creation. Serializing the two makes the
-    // last writer win on a value it actually read.
-    await printful.withOrderLock(String(pfOrder.id), async () => {
-      // `orderRow` rather than `existing` — that name is taken by the
-      // order-link lookup earlier in this step.
-      const orderRow = await orderModule.retrieveOrder(input.order_id, {
-        select: ["id", "metadata"],
-      })
-      // Unless a webhook took the lock first and stamped this very Printful
-      // order, this is the plugin's first write, and every `printful_*` key
-      // already here came from the customer's cart (see order-metadata.ts).
-      // The id cannot be planted in advance: Printful assigns it above.
-      const base =
-        printfulOrderIdFrom(orderRow.metadata) === String(pfOrder.id)
-          ? (orderRow.metadata ?? {})
-          : withoutPrintfulKeys(orderRow.metadata)
-      await orderModule.updateOrders(input.order_id, {
-        metadata: { ...base, ...orderMetadata },
-      })
-    })
-  } catch (err) {
-    logger.error(
-      `Printful order ${pfOrder.id}: could not store order metadata: ${
-        err instanceof Error ? err.message : String(err)
-      }`
-    )
-  }
+  await storeOrderMetadata({
+    printful,
+    orderModule,
+    logger,
+    medusaOrderId: input.order_id,
+    pfOrder,
+  })
 
   return new StepResponse<CreateResult>({
     skipped: false,

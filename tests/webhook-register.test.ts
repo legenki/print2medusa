@@ -2,14 +2,14 @@ import { describe, expect, it, vi } from "vitest"
 import { POST } from "../src/api/admin/printful/webhook/route"
 import { webhookUrlFor } from "../src/utils/webhook-path"
 
-function call(secret: string) {
+function call(secret: string, options: Record<string, unknown> = {}) {
   const setWebhookConfig = vi.fn(async (url: string) => ({ url, types: [] }))
   const req = {
     body: { base_url: "https://shop.example/" },
     scope: {
       resolve: () => ({
         getClient: async () => ({ setWebhookConfig }),
-        getOptions: async () => ({ webhookSecret: secret }),
+        getOptions: async () => ({ webhookSecret: secret, ...options }),
       }),
     },
   }
@@ -84,5 +84,37 @@ describe("POST /admin/printful/webhook validation", () => {
 
     expect(res.status).toHaveBeenCalledWith(400)
     expect(setWebhookConfig).not.toHaveBeenCalled()
+  })
+})
+
+describe("POST /admin/printful/webhook with webhookBaseUrl set", () => {
+  const SECRET = "x".repeat(32)
+
+  it("registers the configured address, whatever the request names", async () => {
+    // The registered URL carries the secret, so a base_url naming another
+    // host would hand over both the secret and every later delivery.
+    const { req, res, setWebhookConfig } = call(SECRET, {
+      webhookBaseUrl: "https://api.shop.example",
+    })
+    req.body.base_url = "https://attacker.example"
+
+    await POST(req as never, res as never)
+
+    expect(res.status).toHaveBeenCalledWith(200)
+    expect(setWebhookConfig).toHaveBeenCalledTimes(1)
+    expect(setWebhookConfig.mock.calls[0][0]).toBe(
+      `https://api.shop.example/hooks/printful/${SECRET}`
+    )
+  })
+
+  it("needs no base_url in the request", async () => {
+    const { req, res, setWebhookConfig } = call(SECRET, {
+      webhookBaseUrl: "https://api.shop.example",
+    })
+
+    await POST({ ...req, body: undefined } as never, res as never)
+
+    expect(res.status).toHaveBeenCalledWith(200)
+    expect(setWebhookConfig).toHaveBeenCalledTimes(1)
   })
 })

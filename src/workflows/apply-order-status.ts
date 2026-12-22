@@ -24,6 +24,7 @@ import {
   SHIPMENT_ID_KEY,
   type RecordedFulfillment,
 } from "../utils/order-state"
+import { printfulMetadataPatch } from "../utils/order-metadata"
 import { planParcelItems } from "../utils/parcel-items"
 
 export type ApplyOrderStatusInput = {
@@ -160,7 +161,11 @@ const applyStep = createStep(
         const parcels = allPlannedShipments(pfOrder)
 
         await orderModule.updateOrders(link.medusa_order_id, {
-          metadata: { ...(orderRow.metadata ?? {}), ...plan.metadata },
+          metadata: printfulMetadataPatch(
+            orderRow.metadata,
+            String(pfOrder.id),
+            plan.metadata
+          ),
         })
 
         // A parcel whose fulfillment exists but whose shipment step never ran

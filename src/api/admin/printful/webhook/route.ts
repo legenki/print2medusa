@@ -66,8 +66,13 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     return
   }
 
+  // A configured address wins over the request: the URL carries the secret, so
+  // whoever chooses the host receives both it and every later delivery.
   const body = (req.body ?? {}) as { base_url?: unknown }
-  const target = webhookUrlFor(body.base_url, options.webhookSecret)
+  const target = webhookUrlFor(
+    options.webhookBaseUrl ?? body.base_url,
+    options.webhookSecret
+  )
   if (!target.ok) {
     res.status(400).json({ message: target.reason })
     return

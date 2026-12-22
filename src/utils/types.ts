@@ -29,6 +29,11 @@ export type PrintfulPluginOptions = {
    */
   convertedPriceRounding?: ConvertedPriceRounding
   webhookSecret?: string
+  /**
+   * Public address of this store, e.g. "https://api.your-store.com". When set,
+   * the webhook is only ever registered here, whatever the request names.
+   */
+  webhookBaseUrl?: string
   /** Enable live shipping rates. Requires fallbackShippingRates. */
   liveShippingRates?: boolean
   /**
