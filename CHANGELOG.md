@@ -39,6 +39,12 @@ Medusa's RBAC module and you rely on its permissions.
 - An order recovered from an unresolved claim now gets its Printful id, status
   and costs at once, so the order page shows it without waiting for a webhook.
 
+### Changed
+
+- Releases are built with Node 26, the current LTS, instead of Node 22. CI runs
+  on both. `engines.node` is unchanged, so stores can stay on the Node version
+  their Medusa supports.
+
 ## 0.12.0
 
 Two fixes worth upgrading for: a paid order that failed to reach Printful is

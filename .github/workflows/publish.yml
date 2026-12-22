@@ -39,13 +39,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "26"
           cache: npm
           registry-url: https://registry.npmjs.org
 
-      # Trusted publishing needs npm 11.5.1 or later, and Node 22 ships npm
-      # 10. Installs the version `packageManager` pins, so CI and local
-      # installs resolve the lockfile with the same npm.
+      # Installs the version `packageManager` pins, so CI and local installs
+      # resolve the lockfile with the same npm, whichever one Node ships.
+      # Trusted publishing needs npm 11.5.1 or later.
       - name: Install the pinned npm
         run: npm install -g "$(node -p "require('./package.json').packageManager")"
 

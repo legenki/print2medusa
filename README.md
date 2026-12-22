@@ -11,7 +11,8 @@ Published on npm as [`@legenki/print2medusa`](https://www.npmjs.com/package/@leg
 ## Requirements
 
 - Node.js **20.19+ or 22.12+**, the same as Medusa 2.18–2.21. Medusa 2.22
-  needs **22.22+**. Node 20 is past end of life; CI runs on 22.
+  and later need **22.22+**. **Node 26**, the current LTS, is recommended; CI
+  runs on 26 and 22. Node 20 is past end of life.
 - Medusa **≥ 2.18.0** (peer dependency `^2.18.0`, tested against 2.22.7).
   Run **2.22.7 or later** if you can: earlier releases ship dependencies with
   known advisories, among them a critical IP-spoofing bug in `proxy-addr`
@@ -564,10 +565,11 @@ and which member is unavailable when one is.
 
 ## Local plugin development
 
-Developing the plugin needs Node **22.22+**, which the Medusa 2.22 dev
-dependencies require, and **npm 11** — `packageManager` pins 11.17.0. The npm
-10 that Node 22 ships rejects the lockfile in `npm ci`. Stores using the
-plugin can still run older Node with older Medusa.
+Develop the plugin on Node **26**, which releases are built with. The Medusa
+2.22 dev dependencies need at least **22.22**. Either way use **npm 11** —
+`packageManager` pins 11.17.0; the npm 10 that Node 22 ships rejects the
+lockfile in `npm ci`. Stores using the plugin can still run older Node with
+older Medusa.
 
 ```bash
 npm install

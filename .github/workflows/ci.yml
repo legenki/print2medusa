@@ -10,6 +10,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    # 26 is the current LTS and what releases are built with. 22 is the oldest
+    # line the Medusa dev dependencies run on, and stores still use it.
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["26", "22"]
+
     services:
       postgres:
         image: postgres:16
@@ -29,13 +36,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: ${{ matrix.node }}
           cache: npm
-      # The npm `packageManager` pins, as the Publish workflow uses. Node 22
-      # ships npm 10, which resolves peer dependencies differently from the
-      # npm 11 that writes the lockfile: Medusa 2.22's cva peer
-      # (typescript >= 6) makes npm 10 reject it in `npm ci`. CI has to check
-      # with the npm a release is built with.
+      # The npm `packageManager` pins, as the Publish workflow uses, whichever
+      # one Node ships. Node 22 ships npm 10, which resolves peer dependencies
+      # differently from the npm 11 that writes the lockfile: Medusa 2.22's
+      # cva peer (typescript >= 6) makes npm 10 reject it in `npm ci`. CI has
+      # to check with the npm a release is built with.
       - name: Install the pinned npm
         run: npm install -g "$(node -p "require('./package.json').packageManager")"
       - run: npm ci
